@@ -34,7 +34,7 @@ const aretaMessageCard = document.getElementById('aretaMessageCard');
 const aretaMessageText = document.getElementById('aretaMessageText');
 
 /* SESSION — persists across submissions for Lyzr Memory */
-const SESSION_ID = crypto.randomUUID();
+const SESSION_ID = AI_ENABLED ? crypto.randomUUID() : null;
 
 /* EVENT LISTENERS */
 resumeUpload.addEventListener('change', function (e) {
@@ -91,14 +91,7 @@ async function handleAnalysis() {
             throw new Error("Could not extract text from resume. Try a different file.");
         }
 
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 90000);
-
-        const data = await analyzeSkillGap(jobRole, resumeText, githubUrl, controller.signal);
-
-        clearTimeout(timeout);
-
-        console.log("PARSED DATA:", data);
+        const data = await analyzeSkillGap(jobRole, resumeText, githubUrl);
         displayResults(data);
 
     } catch (error) {
@@ -116,14 +109,20 @@ async function handleAnalysis() {
     analyzeBtn.disabled = false;
 }
 
-/* ANALYSIS — Lyzr agent (no silent fallback when configured) */
-async function analyzeSkillGap(jobRole, resumeText, githubUrl, signal) {
-    const hasLyzr = LYZR_CONFIG.API_KEY && LYZR_CONFIG.AGENT_ID;
-
-    if (hasLyzr) {
-        return await callLyzrAgent(jobRole, resumeText, githubUrl, signal);
+async function analyzeSkillGap(jobRole, resumeText, githubUrl) {
+    if (AI_ENABLED) {
+        try {
+            const raw = await requestAgent(buildAnalysisMessage(jobRole, resumeText, githubUrl));
+            return parseAgentResponse(raw);
+        } catch {
+            if (!getRequiredSkills(jobRole)) {
+                throw new Error("AI unavailable. Choose a suggested role to use local analysis.");
+            }
+            const result = analyzeSkillGapLocally(resumeText, jobRole);
+            result.areta_message = "AI unavailable. Local analysis only. " + result.areta_message;
+            return result;
+        }
     }
-
     return analyzeSkillGapLocally(resumeText, jobRole);
 }
 
@@ -145,32 +144,15 @@ function buildAnalysisMessage(jobRole, resumeText, githubUrl) {
     return message;
 }
 
-async function callLyzrAgent(jobRole, resumeText, githubUrl, signal) {
-    const url = `${LYZR_CONFIG.API_BASE}/v3/inference/chat/`;
-
-    const res = await fetch(url, {
+async function requestAgent(message) {
+    const response = await fetch("/api/chat", {
         method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "x-api-key": LYZR_CONFIG.API_KEY
-        },
-        body: JSON.stringify({
-            user_id: "skill-gap-analyzer-user",
-            agent_id: LYZR_CONFIG.AGENT_ID,
-            session_id: SESSION_ID,
-            message: buildAnalysisMessage(jobRole, resumeText, githubUrl)
-        }),
-        signal
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: SESSION_ID, message }),
+        signal: AbortSignal.timeout(90000)
     });
-
-    if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`Lyzr API error (${res.status}): ${errText.slice(0, 200)}`);
-    }
-
-    const raw = await res.json();
-    console.log("LYZR RAW RESPONSE:", raw);
-    return parseAgentResponse(raw);
+    if (!response.ok) throw new Error("Areta is unavailable. Please try again later.");
+    return response.json();
 }
 
 function normalizeResult(data) {
@@ -321,7 +303,7 @@ async function extractTextFromResume(file) {
 
 async function extractTextFromPDF(file) {
     const arrayBuffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
 
     let text = "";
 
@@ -401,7 +383,7 @@ function displayResults(data) {
     renderList(
         Array.isArray(data.learning_path) && data.learning_path.length
             ? data.learning_path
-            : ["⚠️ AI couldn't generate learning path"],
+            : ["No additional learning steps suggested."],
         learningPathList
     );
 
@@ -452,9 +434,7 @@ function renderSkills(skills, container, type) {
         badge.className = `skill-badge ${type}`;
         badge.textContent = skill;
 
-        setTimeout(() => {
-            container.appendChild(badge);
-        }, index * 100);
+        container.appendChild(badge);
     });
 }
 
@@ -465,9 +445,7 @@ function renderList(items, listElement) {
         const li = document.createElement('li');
         li.textContent = item;
 
-        setTimeout(() => {
-            listElement.appendChild(li);
-        }, index * 100);
+        listElement.appendChild(li);
     });
 }
 
@@ -492,10 +470,20 @@ function resetForm() {
 }
 
 /* INIT */
-if (LYZR_CONFIG.API_KEY && LYZR_CONFIG.AGENT_ID) {
-    console.log("Skill Gap Analyzer ready — Lyzr agent configured (local fallback enabled)");
+const roles = document.getElementById("roles");
+for (const role of Object.keys(SKILL_DATABASE)) {
+    roles.appendChild(new Option(role, role));
+}
+if (!AI_ENABLED) {
+    githubUrlInput.closest(".form-group").remove();
+    document.getElementById("jobDescription").closest(".form-group").remove();
+    document.getElementById("chatWidget").classList.add("hidden");
+    document.querySelector(".areta-name").textContent = "LevelUp";
+    document.querySelector(".areta-role").textContent = "Local skill match";
+    document.querySelector(".form-card-sub").textContent = "Choose a suggested role. Your resume stays in this browser.";
 } else {
-    console.log("Skill Gap Analyzer ready — using local analysis (add Lyzr credentials in config.js for AI-powered results)");
+    document.getElementById("mode").textContent = "AI-powered analysis";
+    document.querySelector(".form-card-sub").textContent = "Submitting sends your resume and form details to Lyzr for analysis.";
 }
 
 /* ============================================
@@ -552,32 +540,7 @@ function tryParseChatResponse(text) {
 }
 
 async function sendChatMessage(text) {
-    if (!LYZR_CONFIG.API_KEY || !LYZR_CONFIG.AGENT_ID) {
-        throw new Error("Lyzr credentials not configured. Add your API key and Areta Agent ID in config.js.");
-    }
-
-    const url = `${LYZR_CONFIG.API_BASE}/v3/inference/chat/`;
-
-    const res = await fetch(url, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "x-api-key": LYZR_CONFIG.API_KEY
-        },
-        body: JSON.stringify({
-            user_id: "skill-gap-analyzer-user",
-            agent_id: LYZR_CONFIG.AGENT_ID,
-            session_id: SESSION_ID,
-            message: text
-        })
-    });
-
-    if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`Lyzr API error (${res.status}): ${errText.slice(0, 200)}`);
-    }
-
-    const raw = await res.json();
+    const raw = await requestAgent(text);
 
     if (raw && typeof raw === "object" && raw.areta_message) {
         return String(raw.areta_message);

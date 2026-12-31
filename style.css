@@ -1187,3 +1187,5 @@ input:focus-visible {
     box-sizing: border-box;
 }
 .form-group textarea:focus { outline: none; border-color: #6c8cff; }
+
+.chat-widget.hidden { display: none; }

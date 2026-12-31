@@ -1,26 +1,24 @@
-# LveleUp Analytics (Skill Gap Analyzer) 
+# LevelUp Analytics
 
-A frontend web application that leverages Agentic AI to provide deep career readiness insights. By evaluating a user's uploaded resume alongside a target job role and GitHub profile, the system identifies specific technical gaps and generates actionable learning paths.
+[Open the resume analyzer](https://kushal7xn.github.io/LevelUp-Analytics/). Upload a text-based PDF or DOCX, choose a suggested role, and run the analysis. Try [the sample resume](sample-resume.pdf) with Frontend Developer for a 55% match.
 
-## Features
-* **AI-Powered Analysis:** Utilizes Lyzr Agentic AI for natural language understanding and skill extraction.
-* **Resume Parsing:** Extracts text seamlessly from PDF and DOCX formats directly in the browser.
-* **Readiness & ATS Scoring:** Calculates a percentage-based match for specific job roles and provides ATS optimization tips.
-* **Automated Workflow Integration:** Built with hooks ready to connect to n8n for advanced career readiness data processing.
-* **Personalized Recommendations:** Suggests targeted open-source projects and specific learning paths based on identified skill gaps.
+On GitHub Pages the resume stays in your browser. The page loads PDF.js, Mammoth and fonts from external services, so it needs internet access. Scanned documents need OCR first.
 
-## Tech Stack
-* **Frontend:** HTML5, CSS3, JavaScript (Vanilla)
-* **AI Agent:** Lyzr API
-* **Document Parsing:** pdf.js, mammoth.js
-* **Automation:** n8n
+The six role profiles cover full stack, frontend, backend, data science, DevOps and product management. Readiness counts matching keywords across required and optional skills equally. The ATS estimate checks common headings and keywords. Neither score predicts a hiring decision.
 
-## Getting Started
+## Run locally
 
-### Prerequisites
-To run this project locally, you just need a modern web browser. For AI features, you will need a valid Lyzr API key and Agent ID.
+With Node.js 22 or later, run the following commands from the repository directory. No package installation is needed.
 
-### Installation
-1. Clone the repository:
-```bash
-   git clone [https://github.com/yourusername/skill-gap-analyzer.git](https://github.com/yourusername/skill-gap-analyzer.git)
+~~~sh
+node test.mjs
+node server.mjs
+~~~
+
+Open http://127.0.0.1:8080/ and stop the server with Ctrl+C. Tests use a temporary server and simulated AI responses.
+
+## Optional Lyzr analysis and Areta chat
+
+For private use on your own machine, set LYZR_API_KEY and LYZR_AGENT_ID in the server environment before starting Node. Use a new key and keep it out of browser files and Git. The local server binds only to loopback. GitHub Pages cannot run this server.
+
+In AI mode, submitting sends extracted resume text, the target role and any supplied job description or GitHub URL to Lyzr. Chat messages go to the same agent. Configure the agent to return JSON with readiness_score, ats_score, matched_skills, missing_skills, learning_path, ats_score_improving_tips, github_recommendations and areta_message. If the agent fails, supported roles fall back to local matching.

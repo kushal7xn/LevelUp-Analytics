@@ -30,34 +30,34 @@ const SKILL_DATABASE = {
 
 function normalizeText(text) {
     if (!text) return "";
-    return text.toLowerCase().replace(/[^\w\s]/g, " ").trim();
+    return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function resumeContainsSkill(resumeText, skill) {
     if (!resumeText || !skill) return false;
     const normalized = normalizeText(resumeText);
     const skillNorm = normalizeText(skill);
-    return normalized.includes(skillNorm);
+    return (" " + normalized + " ").includes(" " + skillNorm + " ");
 }
 
 function getRequiredSkills(jobRole) {
-    let role = jobRole;
+    const role = normalizeText(jobRole).replace("fullstack", "full stack");
     // Fuzzy match for role
     for (const key in SKILL_DATABASE) {
-        if (key.toLowerCase().includes(jobRole.toLowerCase()) || jobRole.toLowerCase().includes(key.toLowerCase())) {
-            role = key;
-            break;
+        if (key.toLowerCase().includes(role) || role.includes(key.toLowerCase())) {
+            return SKILL_DATABASE[key];
         }
     }
-    return SKILL_DATABASE[role] || SKILL_DATABASE["Senior Full Stack Developer"];
+    return null;
 }
 
-function analyzeSkillGap(resumeText, jobRole) {
+function analyzeSkillGapLocally(resumeText, jobRole) {
     if (!resumeText || !jobRole) {
         throw new Error("Resume and job role are required");
     }
 
     const requirements = getRequiredSkills(jobRole);
+    if (!requirements) throw new Error("Choose a supported role from the suggestions for local analysis.");
     const allSkills = [...requirements.required, ...requirements.nice_to_have];
     
     const matchedSkills = [];
@@ -87,7 +87,7 @@ function analyzeSkillGap(resumeText, jobRole) {
     const atsScore = Math.round(50 + (hasCommonAtsKeywords * 5));
 
     // Generate learning path
-    const learningPath = missingSkills.slice(0, 5).map(skill => {
+    const learningPath = missingSkills.map(skill => {
         const resources = {
             "Python": "Complete Python course on Coursera or freeCodeCamp",
             "JavaScript": "JavaScript Fundamentals - MDN Web Docs",
@@ -146,11 +146,10 @@ function analyzeSkillGap(resumeText, jobRole) {
         learning_path: learningPath,
         ats_score_improving_tips: atsTips,
         github_recommendations: projectIdeas.slice(0, 5),
-        areta_message: `Based on your resume, you're ${readinessScore}% ready for a ${jobRole} role. You have strong experience with ${matchedSkills.slice(0, 3).join(", ")}. Focus on developing skills in ${missingSkills.slice(0, 2).join(" and ")} to increase your competitiveness. Your ATS score is ${atsScore}% — make sure your resume follows standard formatting. Keep building projects to showcase your expertise!`
+        areta_message: [
+            `Your resume mentions ${matchedSkills.length} of ${allSkills.length} skills for this role.`,
+            missingSkills.length ? `Focus on ${missingSkills.slice(0, 2).join(" and ")} next.` : "All listed skills are covered.",
+            "The ATS estimate checks for common resume headings."
+        ].join(" ")
     };
-}
-
-/* PUBLIC INTERFACE */
-function analyzeSkillGapLocally(resumeText, jobRole) {
-    return analyzeSkillGap(resumeText, jobRole);
 }

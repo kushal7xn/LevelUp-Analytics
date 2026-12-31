@@ -19,7 +19,7 @@
         <div class="header">
             <div class="header-badge">
                 <span class="badge-dot"></span>
-                AI-Powered Readiness Engine
+                <span id="mode">Local resume analysis</span>
             </div>
             <h1>LevelUp Analytics</h1>
             <p class="subtitle">Discover your readiness for your dream role</p>
@@ -61,11 +61,13 @@
                         <label for="jobRole" class="required">Target job role</label>
                         <input
                             type="text"
-                            id="jobRole"
+                            id="jobRole" list="roles"
                             placeholder="e.g. Senior Full Stack Developer"
                             required
                         >
                     </div>
+
+                    <datalist id="roles"></datalist>
 
                     <!-- GitHub URL (Optional) -->
                     <div class="form-group">
@@ -273,7 +275,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
     <script>
-        pdfjsLib.GlobalWorkerOptions.workerSrc =
+        if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc =
             "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js";
     </script>
     <script src="config.js"></script>

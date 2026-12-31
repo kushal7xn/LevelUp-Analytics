@@ -4,7 +4,13 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BASE = "http://localhost:8080";
+import vm from "node:vm";
+import { createServer } from "./server.mjs";
+
+const server = createServer();
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+server.unref();
+const BASE = "http://127.0.0.1:" + server.address().port;
 let passed = 0;
 let failed = 0;
 
@@ -45,9 +51,16 @@ assert("index sets pdf.js worker", indexRes.body.includes("pdf.worker.min.js"));
 
 // --- Local analyzer logic (evaluated from file) ---
 console.log("\n=== Local Analyzer Logic ===");
-const analyzerCode = fs.readFileSync(path.join(__dirname, "analyzer.js"), "utf8");
-const wrapped = `${analyzerCode}\nreturn { analyzeSkillGapLocally, getRequiredSkills, resumeContainsSkill, normalizeText };`;
-const analyzer = new Function(wrapped)();
+// Load classic scripts into one global scope just like index.html.
+const element = {
+  addEventListener() {}, appendChild() {}, remove() {},
+  closest() { return this; }, classList: { add() {} }
+};
+const analyzer = vm.createContext({
+  window: {}, document: { getElementById: () => element, querySelector: () => element },
+  Option: class {}
+});
+for (const source of [configRes, analyzerRes, scriptRes]) vm.runInContext(source.body, analyzer);
 
 const resumeText = `
 John Doe - Software Developer
@@ -55,11 +68,11 @@ Skills: JavaScript, React, Node.js, HTML, CSS, Git, REST APIs, SQL
 Experience: 3 years building web applications with React and Express.
 `;
 
-const result = analyzer.analyzeSkillGapLocally(resumeText, "Senior Full Stack Developer");
+const result = await analyzer.analyzeSkillGap("Senior Full Stack Developer", resumeText);
 
 assert("returns readiness_score", typeof result.readiness_score === "number");
 assert("readiness_score in range 0-100", result.readiness_score >= 0 && result.readiness_score <= 100);
-assert("full stack resume scores > 50%", result.readiness_score > 50);
+assert("six of fifteen skills match", result.readiness_score === 40);
 assert("matched_skills is array", Array.isArray(result.matched_skills));
 assert("matched JavaScript", result.matched_skills.includes("JavaScript"));
 assert("matched React", result.matched_skills.includes("React"));
@@ -74,47 +87,9 @@ assert("data scientist role detects ML gap", dataScience.missing_skills.includes
 // --- Response parser logic ---
 console.log("\n=== Lyzr Response Parser ===");
 
-function parseAgentResponse(payload) {
-    if (payload && typeof payload === "object" && payload.readiness_score !== undefined) {
-        return payload;
-    }
-
-    let text = payload;
-    if (typeof payload === "object" && payload !== null) {
-        text = payload.response || payload.output || payload.message || payload.text;
-        if (!text && payload.data) {
-            return parseAgentResponse(payload.data);
-        }
-    }
-
-    if (typeof text !== "string") {
-        throw new Error("Invalid data from Lyzr agent");
-    }
-
-    try {
-        const parsed = JSON.parse(text);
-        if (parsed.readiness_score !== undefined || parsed.matched_skills) {
-            return parsed;
-        }
-        if (parsed.response) {
-            return parseAgentResponse(parsed.response);
-        }
-    } catch (e) {
-        // not plain JSON
-    }
-
-    const codeBlock = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (codeBlock) {
-        return JSON.parse(codeBlock[1].trim());
-    }
-
-    const jsonMatch = text.match(/\{[\s\S]*"readiness_score"[\s\S]*\}/);
-    if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-    }
-
-    throw new Error("Could not parse Lyzr agent response");
-}
+assert("R is a standalone skill", !analyzer.resumeContainsSkill("React", "R"));
+assert("Git is distinct from digital", !analyzer.resumeContainsSkill("digital", "Git"));
+const { parseAgentResponse } = analyzer;
 
 const directJson = parseAgentResponse({
   readiness_score: 80,
@@ -140,6 +115,36 @@ const markdownResponse = parseAgentResponse({
   response: 'Here is the analysis:\n```json\n{"readiness_score": 70, "matched_skills": ["SQL"], "missing_skills": ["AWS"], "learning_path": ["Learn AWS"], "github_recommendations": ["S3 project"]}\n```'
 });
 assert("parses markdown JSON block", markdownResponse.readiness_score === 70);
+
+// Exercise the optional server without external requests or real credentials.
+const ai = createServer({
+  apiKey: "test-only", agentId: "demo",
+  request: async (_, options) => {
+    const body = JSON.parse(options.body);
+    assert("server sets agent and API key", body.agent_id === "demo" && options.headers["x-api-key"] === "test-only");
+    return Response.json({ readiness_score: 87 });
+  }
+});
+await new Promise(resolve => ai.listen(0, "127.0.0.1", resolve));
+ai.unref();
+const origin = "http://127.0.0.1:" + ai.address().port;
+const config = await fetchText(origin + "/config.js");
+assert("browser gets mode only", config.body === "const AI_ENABLED = true;");
+const post = source => fetch(origin + "/api/chat", {
+  method: "POST", headers: { Origin: source, "Content-Type": "application/json" },
+  body: JSON.stringify({ session_id: "demo", message: "test" })
+});
+assert("rejects cross-origin POST", (await post("https://example.org")).status === 403);
+assert("returns agent result", (await (await post(origin)).json()).readiness_score === 87);
+ai.close();
+
+const offline = vm.createContext({
+  window: {}, document: { querySelector: () => element, getElementById: () => ({ ...element, value: "" }) },
+  Option: class {}, crypto, AbortSignal, fetch: async () => new Response(null, { status: 503 })
+});
+for (const source of [config, analyzerRes, scriptRes]) vm.runInContext(source.body, offline);
+const fallback = await offline.analyzeSkillGap("Frontend Developer", resumeText);
+assert("agent failure falls back with notice", fallback.readiness_score === 55 && fallback.areta_message.includes("AI unavailable"));
 
 // --- Sample PDF exists ---
 console.log("\n=== Sample Resume ===");
